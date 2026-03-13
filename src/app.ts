@@ -34,14 +34,14 @@ export const buildApp = () => {
 
   app.get('/health', async () => ({ status: 'ok' }));
 
-  app.register(authRoutes, { prefix: '/api' });
-  app.register(productRoutes, { prefix: '/api' });
-  app.register(categoryRoutes, { prefix: '/api' });
-  app.register(cartRoutes, { prefix: '/api' });
-  app.register(deliveryRoutes, { prefix: '/api' });
-  app.register(orderRoutes, { prefix: '/api' });
-  app.register(notificationRoutes, { prefix: '/api' });
-  app.register(adminRoutes, { prefix: '/api/admin' });
+  app.register(authRoutes);
+  app.register(productRoutes);
+  app.register(categoryRoutes);
+  app.register(cartRoutes);
+  app.register(deliveryRoutes);
+  app.register(orderRoutes);
+  app.register(notificationRoutes);
+  app.register(adminRoutes);
 
   app.setNotFoundHandler((request, reply) => {
     reply.status(404).send({ error: 'Route not found' });
