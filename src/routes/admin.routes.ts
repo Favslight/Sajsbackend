@@ -2,7 +2,8 @@ import { FastifyInstance } from 'fastify';
 import {
   adminCreateProduct,
   adminDeleteProduct,
-  adminUpdateProduct
+  adminUpdateProduct,
+  getAllProducts
 } from '../controllers/product.controller';
 import {
   adminCreateCategory,
@@ -20,6 +21,7 @@ import {
 import { adminAuth } from '../middleware/adminAuth';
 
 export const adminRoutes = async (fastify: FastifyInstance) => {
+  fastify.get('/admin/products', { preHandler: adminAuth }, getAllProducts);
   fastify.post('/admin/products', { preHandler: adminAuth }, adminCreateProduct);
   fastify.put('/admin/products/:id', { preHandler: adminAuth }, adminUpdateProduct);
   fastify.delete('/admin/products/:id', { preHandler: adminAuth }, adminDeleteProduct);
