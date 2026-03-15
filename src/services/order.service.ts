@@ -10,7 +10,7 @@ export const getOrdersByUser = async (userId: number) => {
 
 export const getOrderItems = async (orderId: number) => {
   const result = await pool.query(
-    `SELECT oi.id, oi.quantity, oi.price, p.name, p.image_url
+    `SELECT oi.id, oi.quantity, oi.price, oi.size, p.name, p.image_url
      FROM order_items oi
      JOIN products p ON p.id = oi.product_id
      WHERE oi.order_id = $1`,

@@ -9,7 +9,8 @@ import { generateInvoice } from '../utils/generateInvoice';
 
 const orderSchema = z.object({
   delivery_state: z.string().min(2),
-  delivery_address: z.string().min(5)
+  delivery_address: z.string().min(5),
+  size: z.string().optional()
 });
 
 const toNumber = (value: unknown) => {
@@ -41,7 +42,7 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
     }
 
     const itemsResult = await client.query(
-      `SELECT ci.id, ci.quantity, p.id AS product_id, p.price
+      `SELECT ci.id, ci.quantity, ci.size, p.id AS product_id, p.price
        FROM cart_items ci
        JOIN products p ON p.id = ci.product_id
        WHERE ci.cart_id = $1`,
@@ -97,12 +98,13 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
     let paramIndex = 1;
 
     for (const item of items) {
-      orderItemsValues.push(`($${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++})`);
-      orderItemsParams.push(orderRow.id, item.product_id, item.quantity, toNumber(item.price));
+      orderItemsValues.push(`($${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++})`);
+      const itemSize = body.data.size || item.size;
+      orderItemsParams.push(orderRow.id, item.product_id, item.quantity, toNumber(item.price), itemSize);
     }
 
     await client.query(
-      `INSERT INTO order_items (order_id, product_id, quantity, price)
+      `INSERT INTO order_items (order_id, product_id, quantity, price, size)
        VALUES ${orderItemsValues.join(', ')}`,
       orderItemsParams
     );
@@ -144,12 +146,22 @@ export const getMyOrders = async (request: FastifyRequest, reply: FastifyReply) 
 
 export const adminGetPendingOrders = async (_request: FastifyRequest, reply: FastifyReply) => {
   const orders = await getPendingOrders();
-  return reply.send(orders);
+  const withItems = [] as Array<Record<string, unknown>>;
+  for (const order of orders) {
+    const items = await getOrderItems(order.id);
+    withItems.push({ ...order, items });
+  }
+  return reply.send(withItems);
 };
 
 export const adminGetAllOrders = async (_request: FastifyRequest, reply: FastifyReply) => {
   const orders = await getAllOrders();
-  return reply.send(orders);
+  const withItems = [] as Array<Record<string, unknown>>;
+  for (const order of orders) {
+    const items = await getOrderItems(order.id);
+    withItems.push({ ...order, items });
+  }
+  return reply.send(withItems);
 };
 
 export const adminApproveOrder = async (request: FastifyRequest, reply: FastifyReply) => {

@@ -10,7 +10,7 @@ export const getOrCreateCart = async (userId: number) => {
 
 export const getCartItems = async (cartId: number) => {
   const result = await pool.query(
-    `SELECT ci.id, ci.quantity, p.id AS product_id, p.name, p.price, p.image_url
+    `SELECT ci.id, ci.quantity, ci.size, p.id AS product_id, p.name, p.price, p.image_url
      FROM cart_items ci
      JOIN products p ON p.id = ci.product_id
      WHERE ci.cart_id = $1`,
@@ -19,10 +19,10 @@ export const getCartItems = async (cartId: number) => {
   return result.rows;
 };
 
-export const addCartItem = async (cartId: number, productId: number, quantity: number) => {
+export const addCartItem = async (cartId: number, productId: number, quantity: number, size?: string) => {
   const existing = await pool.query(
-    'SELECT * FROM cart_items WHERE cart_id = $1 AND product_id = $2',
-    [cartId, productId]
+    'SELECT * FROM cart_items WHERE cart_id = $1 AND product_id = $2 AND (size = $3 OR (size IS NULL AND $3 IS NULL))',
+    [cartId, productId, size || null]
   );
 
   if (existing.rows[0]) {
@@ -34,8 +34,8 @@ export const addCartItem = async (cartId: number, productId: number, quantity: n
   }
 
   const created = await pool.query(
-    'INSERT INTO cart_items (cart_id, product_id, quantity) VALUES ($1, $2, $3) RETURNING *',
-    [cartId, productId, quantity]
+    'INSERT INTO cart_items (cart_id, product_id, quantity, size) VALUES ($1, $2, $3, $4) RETURNING *',
+    [cartId, productId, quantity, size]
   );
   return created.rows[0];
 };

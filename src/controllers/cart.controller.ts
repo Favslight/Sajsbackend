@@ -5,7 +5,8 @@ import { getProductById } from '../services/product.service';
 
 const addSchema = z.object({
   product_id: z.coerce.number(),
-  quantity: z.coerce.number().int().positive()
+  quantity: z.coerce.number().int().positive(),
+  size: z.string().optional()
 });
 
 const updateSchema = z.object({
@@ -43,7 +44,7 @@ export const addToCart = async (request: FastifyRequest, reply: FastifyReply) =>
   if (!product) return reply.status(404).send({ error: 'Product not found' });
 
   const cart = await getOrCreateCart(request.user.id);
-  const item = await addCartItem(cart.id, body.data.product_id, body.data.quantity);
+  const item = await addCartItem(cart.id, body.data.product_id, body.data.quantity, body.data.size);
 
   return reply.status(201).send(item);
 };

@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS cart_items (
   id BIGSERIAL PRIMARY KEY,
   cart_id BIGINT REFERENCES cart(id) ON DELETE CASCADE,
   product_id BIGINT REFERENCES products(id) ON DELETE RESTRICT,
-  quantity INTEGER NOT NULL CHECK (quantity > 0)
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  size TEXT
 );
 
 CREATE TABLE IF NOT EXISTS delivery_prices (
@@ -69,7 +70,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   order_id BIGINT REFERENCES orders(id) ON DELETE CASCADE,
   product_id BIGINT REFERENCES products(id) ON DELETE RESTRICT,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
-  price NUMERIC(12,2) NOT NULL
+  price NUMERIC(12,2) NOT NULL,
+  size TEXT
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
@@ -126,3 +128,15 @@ INSERT INTO delivery_prices (state, price) VALUES
 ('Yobe', 0),
 ('Zamfara', 0)
 ON CONFLICT (state) DO NOTHING;
+
+-- Migration: Add size column if it doesn't exist
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='cart_items' AND column_name='size') THEN
+    ALTER TABLE cart_items ADD COLUMN size TEXT;
+  END IF;
+  
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='size') THEN
+    ALTER TABLE order_items ADD COLUMN size TEXT;
+  END IF;
+END $$;
