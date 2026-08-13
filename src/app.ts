@@ -11,6 +11,8 @@ import { deliveryRoutes } from './routes/delivery.routes';
 import { orderRoutes } from './routes/order.routes';
 import { adminRoutes } from './routes/admin.routes';
 import { notificationRoutes } from './routes/notification.routes';
+import { productRequestRoutes } from './routes/productRequest.routes';
+import { favoriteRoutes } from './routes/favorite.routes';
 
 export const buildApp = () => {
   const app = Fastify({
@@ -41,6 +43,8 @@ export const buildApp = () => {
   app.register(deliveryRoutes);
   app.register(orderRoutes);
   app.register(notificationRoutes);
+  app.register(productRequestRoutes);
+  app.register(favoriteRoutes);
   app.register(adminRoutes);
 
   app.setNotFoundHandler((request, reply) => {

@@ -4,27 +4,40 @@ import { cloudinary } from '../config/cloudinary';
 import {
   createProduct,
   deleteProduct,
+  getFeaturedProducts,
   getProductById,
   getProductsByCategory,
   listProducts,
   updateProduct
 } from '../services/product.service';
+import { parsePagination } from '../utils/helpers';
+import { parseMultipart } from '../utils/multipart';
 
 const productSchema = z.object({
   name: z.string().min(2),
   description: z.string().min(5),
   price: z.coerce.number().positive(),
   category_id: z.coerce.number().optional().nullable(),
-  image_url: z.string().url().optional()
+  image_url: z.string().url().optional(),
+  availability: z.enum(['in_stock', 'preorder']).optional(),
+  is_featured: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => (typeof v === 'string' ? v === 'true' : v)),
+  requires_size: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => (typeof v === 'string' ? v === 'true' : v)),
+  requires_color: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => (typeof v === 'string' ? v === 'true' : v)),
+  available_sizes: z.string().optional().nullable(),
+  available_colors: z.string().optional().nullable(),
+  preorder_days: z.coerce.number().int().positive().optional()
 });
 
-const updateSchema = z.object({
-  name: z.string().min(2).optional(),
-  description: z.string().min(5).optional(),
-  price: z.coerce.number().positive().optional(),
-  category_id: z.coerce.number().optional().nullable(),
-  image_url: z.string().url().optional()
-});
+const updateSchema = productSchema.partial();
 
 const extractPublicId = (url: string) => {
   const match = url.match(/upload\/(?:v\d+\/)?(.+)\.[a-zA-Z0-9]+$/);
@@ -40,25 +53,29 @@ const uploadFromBuffer = async (buffer: Buffer, mimetype: string) => {
   return result.secure_url;
 };
 
-const parseMultipart = async (request: FastifyRequest) => {
-  const fields: Record<string, string> = {};
-  let file: { buffer: Buffer; mimetype: string } | null = null;
+export const getAllProducts = async (request: FastifyRequest, reply: FastifyReply) => {
+  const query = request.query as Record<string, unknown>;
+  const { limit, offset } = parsePagination(query, { limit: 100, offset: 0 });
+  const categoryId = query.category_id ? Number(query.category_id) : undefined;
+  const featured = query.featured === 'true' || query.featured === true;
 
-  const parts = request.parts();
-  for await (const part of parts) {
-    if (part.type === 'file') {
-      const buffer = await part.toBuffer();
-      file = { buffer, mimetype: part.mimetype };
-    } else {
-      fields[part.fieldname] = part.value as string;
-    }
+  const result = await listProducts({
+    limit,
+    offset,
+    categoryId: Number.isFinite(categoryId) ? categoryId : undefined,
+    featured: featured || undefined
+  });
+
+  // Backward compatible: if no pagination query, return array; else return paginated object
+  if (query.limit === undefined && query.offset === undefined && !featured && !categoryId) {
+    return reply.send(result.items);
   }
 
-  return { fields, file };
+  return reply.send(result);
 };
 
-export const getAllProducts = async (_request: FastifyRequest, reply: FastifyReply) => {
-  const products = await listProducts();
+export const getFeatured = async (_request: FastifyRequest, reply: FastifyReply) => {
+  const products = await getFeaturedProducts();
   return reply.send(products);
 };
 
@@ -105,8 +122,15 @@ export const adminCreateProduct = async (request: FastifyRequest, reply: Fastify
     name: payload.name,
     description: payload.description,
     price: payload.price,
-    imageUrl: imageUrl,
-    categoryId: payload.category_id ?? null
+    imageUrl: imageUrl!,
+    categoryId: payload.category_id ?? null,
+    availability: payload.availability,
+    isFeatured: payload.is_featured,
+    requiresSize: payload.requires_size,
+    requiresColor: payload.requires_color,
+    availableSizes: payload.available_sizes,
+    availableColors: payload.available_colors,
+    preorderDays: payload.preorder_days
   });
 
   return reply.status(201).send(product);
@@ -146,7 +170,14 @@ export const adminUpdateProduct = async (request: FastifyRequest, reply: Fastify
     description: updates.description,
     price: updates.price,
     imageUrl: updates.image_url,
-    categoryId: updates.category_id
+    categoryId: updates.category_id,
+    availability: updates.availability,
+    isFeatured: updates.is_featured,
+    requiresSize: updates.requires_size,
+    requiresColor: updates.requires_color,
+    availableSizes: updates.available_sizes,
+    availableColors: updates.available_colors,
+    preorderDays: updates.preorder_days
   });
 
   if (!updated) return reply.status(400).send({ error: 'No changes provided' });

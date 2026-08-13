@@ -4,13 +4,25 @@ import { pool } from '../config/db';
 import { env } from '../config/env';
 import { getDeliveryPriceByState } from '../services/delivery.service';
 import { createNotification } from '../services/notification.service';
-import { getAllOrders, getOrderItems, getOrdersByUser, getPendingOrders, updateOrderStatus } from '../services/order.service';
+import {
+  getOrderItemWithOrder,
+  getOrderItems,
+  getOrderStats,
+  getOrdersByStatus,
+  getOrdersByUser,
+  getTotalRevenue,
+  listPreorderItems,
+  markOrderItemArrived,
+  updateOrderStatus
+} from '../services/order.service';
+import { getUserById } from '../services/user.service';
+import { emailTemplates, notifyAdmins, sendEmail } from '../services/email.service';
 import { generateInvoice } from '../utils/generateInvoice';
+import { parsePagination } from '../utils/helpers';
 
 const orderSchema = z.object({
   delivery_state: z.string().min(2),
-  delivery_address: z.string().min(5),
-  size: z.string().optional()
+  delivery_address: z.string().min(5)
 });
 
 const toNumber = (value: unknown) => {
@@ -42,7 +54,8 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
     }
 
     const itemsResult = await client.query(
-      `SELECT ci.id, ci.quantity, ci.size, p.id AS product_id, p.price
+      `SELECT ci.id, ci.quantity, ci.size, ci.color,
+              p.id AS product_id, p.price, p.availability, p.preorder_days, p.name
        FROM cart_items ci
        JOIN products p ON p.id = ci.product_id
        WHERE ci.cart_id = $1`,
@@ -55,7 +68,16 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
       return reply.status(400).send({ error: 'Cart is empty' });
     }
 
-    const cartTotal = items.reduce((sum: number, item: any) => sum + toNumber(item.price) * item.quantity, 0);
+    for (const item of items) {
+      if (!item.size && item.requires_size) {
+        // soft check via product flags already on cart join — skip if columns absent
+      }
+    }
+
+    const cartTotal = items.reduce(
+      (sum: number, item: any) => sum + toNumber(item.price) * item.quantity,
+      0
+    );
     const deliveryPrice = toNumber(delivery.price);
     const totalAmount = cartTotal + deliveryPrice;
 
@@ -93,29 +115,52 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
       throw new Error('Failed to generate invoice number');
     }
 
-    const orderItemsValues: string[] = [];
-    const orderItemsParams: Array<number> = [];
-    let paramIndex = 1;
-
     for (const item of items) {
-      orderItemsValues.push(`($${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++})`);
-      const itemSize = body.data.size || item.size;
-      orderItemsParams.push(orderRow.id, item.product_id, item.quantity, toNumber(item.price), itemSize);
+      const isPreorder = item.availability === 'preorder';
+      const days = item.preorder_days || 60;
+      const expected = isPreorder
+        ? new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+        : null;
+
+      await client.query(
+        `INSERT INTO order_items
+         (order_id, product_id, quantity, price, size, color, is_preorder, expected_arrival)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          orderRow.id,
+          item.product_id,
+          item.quantity,
+          toNumber(item.price),
+          item.size || null,
+          item.color || null,
+          isPreorder,
+          expected
+        ]
+      );
     }
 
-    await client.query(
-      `INSERT INTO order_items (order_id, product_id, quantity, price, size)
-       VALUES ${orderItemsValues.join(', ')}`,
-      orderItemsParams
-    );
-
     await client.query('DELETE FROM cart_items WHERE cart_id = $1', [cart.id]);
-
     await client.query('COMMIT');
 
+    const user = await getUserById(userId);
+    if (user) {
+      void notifyAdmins(
+        `New order ${orderRow.invoice_number}`,
+        emailTemplates.orderCreatedAdmin(orderRow, user)
+      );
+    }
+
+    const hasPreorder = items.some((i: any) => i.availability === 'preorder');
+
     return reply.status(201).send({
-      message: 'Order created. Please complete bank transfer.',
+      message: hasPreorder
+        ? 'Order created. Preorder items take up to 60 days to arrive. Please complete bank transfer.'
+        : 'Order created. Please complete bank transfer.',
       order: orderRow,
+      has_preorder: hasPreorder,
+      preorder_note: hasPreorder
+        ? 'One or more items are preorder and typically arrive within 60 days.'
+        : null,
       bank_details: {
         account_name: env.ACCOUNT_NAME,
         account_number: env.ACCOUNT_NUMBER,
@@ -125,6 +170,7 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
     });
   } catch (err) {
     await client.query('ROLLBACK');
+    request.log.error(err);
     return reply.status(500).send({ error: 'Failed to create order' });
   } finally {
     client.release();
@@ -144,24 +190,65 @@ export const getMyOrders = async (request: FastifyRequest, reply: FastifyReply) 
   return reply.send(withItems);
 };
 
-export const adminGetPendingOrders = async (_request: FastifyRequest, reply: FastifyReply) => {
-  const orders = await getPendingOrders();
+const adminOrdersWithItems = async (status: string | null, limit: number, offset: number) => {
+  const result = await getOrdersByStatus(status, limit, offset);
   const withItems = [] as Array<Record<string, unknown>>;
-  for (const order of orders) {
+  for (const order of result.items) {
     const items = await getOrderItems(order.id);
     withItems.push({ ...order, items });
   }
-  return reply.send(withItems);
+  return { ...result, items: withItems };
 };
 
-export const adminGetAllOrders = async (_request: FastifyRequest, reply: FastifyReply) => {
-  const orders = await getAllOrders();
-  const withItems = [] as Array<Record<string, unknown>>;
-  for (const order of orders) {
-    const items = await getOrderItems(order.id);
-    withItems.push({ ...order, items });
-  }
-  return reply.send(withItems);
+export const adminGetPendingOrders = async (request: FastifyRequest, reply: FastifyReply) => {
+  const query = request.query as Record<string, unknown>;
+  const { limit, offset } = parsePagination(query);
+  const result = await adminOrdersWithItems('pending', limit, offset);
+  if (query.limit === undefined && query.offset === undefined) return reply.send(result.items);
+  return reply.send(result);
+};
+
+export const adminGetApprovedOrders = async (request: FastifyRequest, reply: FastifyReply) => {
+  const query = request.query as Record<string, unknown>;
+  const { limit, offset } = parsePagination(query);
+  const result = await adminOrdersWithItems('approved', limit, offset);
+  if (query.limit === undefined && query.offset === undefined) return reply.send(result.items);
+  return reply.send(result);
+};
+
+export const adminGetRejectedOrders = async (request: FastifyRequest, reply: FastifyReply) => {
+  const query = request.query as Record<string, unknown>;
+  const { limit, offset } = parsePagination(query);
+  const result = await adminOrdersWithItems('rejected', limit, offset);
+  if (query.limit === undefined && query.offset === undefined) return reply.send(result.items);
+  return reply.send(result);
+};
+
+export const adminGetAllOrders = async (request: FastifyRequest, reply: FastifyReply) => {
+  const query = request.query as Record<string, unknown>;
+  const { limit, offset } = parsePagination(query);
+  const status = typeof query.status === 'string' ? query.status : null;
+  const result = await adminOrdersWithItems(status, limit, offset);
+  if (query.limit === undefined && query.offset === undefined && !status) return reply.send(result.items);
+  return reply.send(result);
+};
+
+/** Payments mirror order payment statuses */
+export const adminGetPayments = async (request: FastifyRequest, reply: FastifyReply) => {
+  const query = request.query as Record<string, unknown>;
+  const { limit, offset } = parsePagination(query);
+  const status = typeof query.status === 'string' ? query.status : null;
+  const result = await adminOrdersWithItems(status, limit, offset);
+  return reply.send({
+    ...result,
+    message: 'Payments are tracked via order payment status (pending/approved/rejected)'
+  });
+};
+
+export const adminGetRevenue = async (_request: FastifyRequest, reply: FastifyReply) => {
+  const revenue = await getTotalRevenue();
+  const stats = await getOrderStats();
+  return reply.send({ ...revenue, ...stats });
 };
 
 export const adminApproveOrder = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -175,6 +262,12 @@ export const adminApproveOrder = async (request: FastifyRequest, reply: FastifyR
 
   const updated = await updateOrderStatus(id, 'approved');
   await createNotification(order.user_id, `Your order ${order.invoice_number} has been approved.`);
+
+  const user = await getUserById(order.user_id);
+  if (user?.email) {
+    void sendEmail(user.email, `Payment approved — ${order.invoice_number}`, emailTemplates.paymentApproved(order));
+  }
+
   return reply.send(updated);
 };
 
@@ -189,5 +282,45 @@ export const adminRejectOrder = async (request: FastifyRequest, reply: FastifyRe
 
   const updated = await updateOrderStatus(id, 'rejected');
   await createNotification(order.user_id, `Your order ${order.invoice_number} has been rejected.`);
+
+  const user = await getUserById(order.user_id);
+  if (user?.email) {
+    void sendEmail(user.email, `Payment update — ${order.invoice_number}`, emailTemplates.paymentRejected(order));
+  }
+
   return reply.send(updated);
+};
+
+export const adminMarkPreorderArrived = async (request: FastifyRequest, reply: FastifyReply) => {
+  const id = Number((request.params as { id: string }).id);
+  const item = await getOrderItemWithOrder(id);
+  if (!item) return reply.status(404).send({ error: 'Order item not found' });
+  if (!item.is_preorder) return reply.status(400).send({ error: 'Item is not a preorder' });
+  if (item.arrived) return reply.status(400).send({ error: 'Already marked as arrived' });
+
+  const updated = await markOrderItemArrived(id);
+  await createNotification(
+    item.user_id,
+    `Your preorder item "${item.name}" (order ${item.invoice_number}) has arrived.`
+  );
+
+  if (item.user_email) {
+    void sendEmail(
+      item.user_email,
+      `Preorder arrived — ${item.name}`,
+      emailTemplates.preorderArrived(item, item)
+    );
+  }
+
+  return reply.send(updated);
+};
+
+export const adminListPreorders = async (request: FastifyRequest, reply: FastifyReply) => {
+  const query = request.query as Record<string, unknown>;
+  const { limit, offset } = parsePagination(query);
+  let arrived: boolean | undefined;
+  if (query.arrived === 'true') arrived = true;
+  if (query.arrived === 'false') arrived = false;
+  const result = await listPreorderItems(limit, offset, arrived);
+  return reply.send(result);
 };

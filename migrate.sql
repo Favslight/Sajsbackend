@@ -1,0 +1,133 @@
+-- Sajs Collection full migration (safe / idempotent)
+
+-- Users phone
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='phone') THEN
+    ALTER TABLE users ADD COLUMN phone VARCHAR(30);
+  END IF;
+END $$;
+
+-- Categories: image + description for landing
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='categories' AND column_name='image_url') THEN
+    ALTER TABLE categories ADD COLUMN image_url TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='categories' AND column_name='description') THEN
+    ALTER TABLE categories ADD COLUMN description TEXT;
+  END IF;
+END $$;
+
+-- Products: featured, preorder, size/color helpers
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='availability') THEN
+    ALTER TABLE products ADD COLUMN availability VARCHAR(20) NOT NULL DEFAULT 'in_stock';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='is_featured') THEN
+    ALTER TABLE products ADD COLUMN is_featured BOOLEAN NOT NULL DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='requires_size') THEN
+    ALTER TABLE products ADD COLUMN requires_size BOOLEAN NOT NULL DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='requires_color') THEN
+    ALTER TABLE products ADD COLUMN requires_color BOOLEAN NOT NULL DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='available_sizes') THEN
+    ALTER TABLE products ADD COLUMN available_sizes TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='available_colors') THEN
+    ALTER TABLE products ADD COLUMN available_colors TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='preorder_days') THEN
+    ALTER TABLE products ADD COLUMN preorder_days INTEGER NOT NULL DEFAULT 60;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='is_custom') THEN
+    ALTER TABLE products ADD COLUMN is_custom BOOLEAN NOT NULL DEFAULT FALSE;
+  END IF;
+END $$;
+
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_availability_check;
+ALTER TABLE products ADD CONSTRAINT products_availability_check
+  CHECK (availability IN ('in_stock', 'preorder'));
+
+-- Cart items color
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='cart_items' AND column_name='size') THEN
+    ALTER TABLE cart_items ADD COLUMN size TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='cart_items' AND column_name='color') THEN
+    ALTER TABLE cart_items ADD COLUMN color TEXT;
+  END IF;
+END $$;
+
+-- Order items: color + preorder tracking
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='size') THEN
+    ALTER TABLE order_items ADD COLUMN size TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='color') THEN
+    ALTER TABLE order_items ADD COLUMN color TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='is_preorder') THEN
+    ALTER TABLE order_items ADD COLUMN is_preorder BOOLEAN NOT NULL DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='arrived') THEN
+    ALTER TABLE order_items ADD COLUMN arrived BOOLEAN NOT NULL DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='arrived_at') THEN
+    ALTER TABLE order_items ADD COLUMN arrived_at TIMESTAMPTZ;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='expected_arrival') THEN
+    ALTER TABLE order_items ADD COLUMN expected_arrival TIMESTAMPTZ;
+  END IF;
+END $$;
+
+-- Product requests ("tell us what you want")
+CREATE TABLE IF NOT EXISTS product_requests (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  description TEXT NOT NULL,
+  media_url TEXT,
+  status VARCHAR(30) NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'priced', 'rejected', 'ordered')),
+  quoted_price NUMERIC(12,2),
+  admin_note TEXT,
+  product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Trending items for landing page
+CREATE TABLE IF NOT EXISTS trending_items (
+  id BIGSERIAL PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  description TEXT,
+  image_url TEXT,
+  price NUMERIC(12,2),
+  product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Admin notification emails
+CREATE TABLE IF NOT EXISTS admin_notification_emails (
+  id BIGSERIAL PRIMARY KEY,
+  email VARCHAR(120) UNIQUE NOT NULL,
+  label VARCHAR(120),
+  is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Favorites
+CREATE TABLE IF NOT EXISTS favorites (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, product_id)
+);
+
+-- Seed primary admin notification email if empty
+INSERT INTO admin_notification_emails (email, label, is_primary)
+SELECT 'admin@sajscollection.com', 'Primary Admin', TRUE
+WHERE NOT EXISTS (SELECT 1 FROM admin_notification_emails LIMIT 1);
