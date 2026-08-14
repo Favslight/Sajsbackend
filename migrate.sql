@@ -127,6 +127,26 @@ CREATE TABLE IF NOT EXISTS favorites (
   UNIQUE (user_id, product_id)
 );
 
+-- Product gallery (up to 7 images per product)
+CREATE TABLE IF NOT EXISTS product_images (
+  id BIGSERIAL PRIMARY KEY,
+  product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  image_url TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_product_images_product_id ON product_images(product_id);
+
+-- Backfill gallery from existing primary image_url
+INSERT INTO product_images (product_id, image_url, sort_order)
+SELECT p.id, p.image_url, 0
+FROM products p
+WHERE p.image_url IS NOT NULL AND p.image_url <> ''
+  AND NOT EXISTS (
+    SELECT 1 FROM product_images pi WHERE pi.product_id = p.id
+  );
+
 -- Seed primary admin notification email if empty
 INSERT INTO admin_notification_emails (email, label, is_primary)
 SELECT 'admin@sajscollection.com', 'Primary Admin', TRUE

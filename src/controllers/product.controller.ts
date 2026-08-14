@@ -10,8 +10,14 @@ import {
   listProducts,
   updateProduct
 } from '../services/product.service';
+import {
+  deleteImagesByProductId,
+  insertProductImages,
+  MAX_PRODUCT_IMAGES,
+  replaceProductImages
+} from '../services/productImage.service';
 import { parsePagination } from '../utils/helpers';
-import { parseMultipart } from '../utils/multipart';
+import { collectImageFiles, parseMultipartAll, uploadToCloudinary } from '../utils/multipart';
 
 const productSchema = z.object({
   name: z.string().min(2),
@@ -19,6 +25,7 @@ const productSchema = z.object({
   price: z.coerce.number().positive(),
   category_id: z.coerce.number().optional().nullable(),
   image_url: z.string().url().optional(),
+  image_urls: z.array(z.string().url()).min(1).max(MAX_PRODUCT_IMAGES).optional(),
   availability: z.enum(['in_stock', 'preorder']).optional(),
   is_featured: z
     .union([z.boolean(), z.string()])
@@ -44,13 +51,34 @@ const extractPublicId = (url: string) => {
   return match ? match[1] : null;
 };
 
-const uploadFromBuffer = async (buffer: Buffer, mimetype: string) => {
-  const base64 = buffer.toString('base64');
-  const dataUri = `data:${mimetype};base64,${base64}`;
-  const result = await cloudinary.uploader.upload(dataUri, {
-    folder: 'sajs-collection'
-  });
-  return result.secure_url;
+const destroyCloudinaryUrls = async (urls: string[]) => {
+  for (const url of urls) {
+    const publicId = extractPublicId(url);
+    if (publicId) {
+      try {
+        await cloudinary.uploader.destroy(publicId);
+      } catch {
+        /* ignore cleanup errors */
+      }
+    }
+  }
+};
+
+const uploadFiles = async (files: Array<{ buffer: Buffer; mimetype: string }>) => {
+  const urls: string[] = [];
+  for (const file of files) {
+    urls.push(await uploadToCloudinary(file.buffer, file.mimetype, 'sajs-collection'));
+  }
+  return urls;
+};
+
+const resolveImageUrls = (payload: {
+  image_url?: string;
+  image_urls?: string[];
+}): string[] | null => {
+  if (payload.image_urls?.length) return payload.image_urls.slice(0, MAX_PRODUCT_IMAGES);
+  if (payload.image_url) return [payload.image_url];
+  return null;
 };
 
 export const getAllProducts = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -66,7 +94,6 @@ export const getAllProducts = async (request: FastifyRequest, reply: FastifyRepl
     featured: featured || undefined
   });
 
-  // Backward compatible: if no pagination query, return array; else return paginated object
   if (query.limit === undefined && query.offset === undefined && !featured && !categoryId) {
     return reply.send(result.items);
   }
@@ -94,35 +121,42 @@ export const getProductsForCategory = async (request: FastifyRequest, reply: Fas
 
 export const adminCreateProduct = async (request: FastifyRequest, reply: FastifyReply) => {
   let payload: z.infer<typeof productSchema>;
-  let imageUrl: string | undefined;
+  let imageUrls: string[] | null = null;
 
   if (request.isMultipart()) {
-    const { fields, file } = await parseMultipart(request);
+    const { fields, files } = await parseMultipartAll(request);
     const parsed = productSchema.safeParse(fields);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.flatten().fieldErrors });
     }
-    if (!file) return reply.status(400).send({ error: 'Image file is required' });
-
-    imageUrl = await uploadFromBuffer(file.buffer, file.mimetype);
     payload = parsed.data;
+
+    const imageFiles = collectImageFiles(files);
+    if (!imageFiles.length) {
+      return reply.status(400).send({ error: 'At least one product image is required (max 7)' });
+    }
+    if (imageFiles.length > MAX_PRODUCT_IMAGES) {
+      return reply.status(400).send({ error: `Maximum ${MAX_PRODUCT_IMAGES} images allowed` });
+    }
+
+    imageUrls = await uploadFiles(imageFiles);
   } else {
     const parsed = productSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.flatten().fieldErrors });
     }
     payload = parsed.data;
-    if (!payload.image_url) {
-      return reply.status(400).send({ error: 'image_url or multipart file is required' });
+    imageUrls = resolveImageUrls(payload);
+    if (!imageUrls?.length) {
+      return reply.status(400).send({ error: 'image_url, image_urls, or multipart images required' });
     }
-    imageUrl = payload.image_url;
   }
 
   const product = await createProduct({
     name: payload.name,
     description: payload.description,
     price: payload.price,
-    imageUrl: imageUrl!,
+    imageUrl: imageUrls![0],
     categoryId: payload.category_id ?? null,
     availability: payload.availability,
     isFeatured: payload.is_featured,
@@ -133,7 +167,10 @@ export const adminCreateProduct = async (request: FastifyRequest, reply: Fastify
     preorderDays: payload.preorder_days
   });
 
-  return reply.status(201).send(product);
+  await insertProductImages(product.id, imageUrls!);
+
+  const full = await getProductById(product.id);
+  return reply.status(201).send(full);
 };
 
 export const adminUpdateProduct = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -142,19 +179,23 @@ export const adminUpdateProduct = async (request: FastifyRequest, reply: Fastify
   if (!existing) return reply.status(404).send({ error: 'Product not found' });
 
   let updates: z.infer<typeof updateSchema> = {};
-  let imageUrl: string | undefined;
+  let newImageUrls: string[] | null = null;
 
   if (request.isMultipart()) {
-    const { fields, file } = await parseMultipart(request);
+    const { fields, files } = await parseMultipartAll(request);
     const parsed = updateSchema.safeParse(fields);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.flatten().fieldErrors });
     }
     updates = parsed.data;
 
-    if (file) {
-      imageUrl = await uploadFromBuffer(file.buffer, file.mimetype);
-      updates.image_url = imageUrl;
+    const imageFiles = collectImageFiles(files);
+    if (imageFiles.length) {
+      if (imageFiles.length > MAX_PRODUCT_IMAGES) {
+        return reply.status(400).send({ error: `Maximum ${MAX_PRODUCT_IMAGES} images allowed` });
+      }
+      newImageUrls = await uploadFiles(imageFiles);
+      updates.image_url = newImageUrls[0];
     }
   } else {
     const parsed = updateSchema.safeParse(request.body);
@@ -162,7 +203,11 @@ export const adminUpdateProduct = async (request: FastifyRequest, reply: Fastify
       return reply.status(400).send({ error: parsed.error.flatten().fieldErrors });
     }
     updates = parsed.data;
-    if (updates.image_url) imageUrl = updates.image_url;
+    const resolved = resolveImageUrls(updates);
+    if (resolved?.length) {
+      newImageUrls = resolved;
+      updates.image_url = resolved[0];
+    }
   }
 
   const updated = await updateProduct(id, {
@@ -180,16 +225,18 @@ export const adminUpdateProduct = async (request: FastifyRequest, reply: Fastify
     preorderDays: updates.preorder_days
   });
 
-  if (!updated) return reply.status(400).send({ error: 'No changes provided' });
-
-  if (imageUrl && existing.image_url) {
-    const publicId = extractPublicId(existing.image_url);
-    if (publicId) {
-      await cloudinary.uploader.destroy(publicId);
-    }
+  if (newImageUrls?.length) {
+    const oldUrls = (existing.images as string[]) || [existing.image_url].filter(Boolean);
+    await replaceProductImages(id, newImageUrls);
+    await destroyCloudinaryUrls(oldUrls.filter((u) => !newImageUrls!.includes(u)));
   }
 
-  return reply.send(updated);
+  if (!updated && !newImageUrls?.length) {
+    return reply.status(400).send({ error: 'No changes provided' });
+  }
+
+  const full = await getProductById(id);
+  return reply.send(full);
 };
 
 export const adminDeleteProduct = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -197,14 +244,11 @@ export const adminDeleteProduct = async (request: FastifyRequest, reply: Fastify
   const existing = await getProductById(id);
   if (!existing) return reply.status(404).send({ error: 'Product not found' });
 
+  const galleryUrls = await deleteImagesByProductId(id);
   const deleted = await deleteProduct(id);
 
-  if (deleted?.image_url) {
-    const publicId = extractPublicId(deleted.image_url);
-    if (publicId) {
-      await cloudinary.uploader.destroy(publicId);
-    }
-  }
+  const allUrls = [...new Set([...(existing.images as string[] || []), ...galleryUrls, deleted?.image_url].filter(Boolean))];
+  await destroyCloudinaryUrls(allUrls);
 
   return reply.send({ message: 'Product deleted' });
 };

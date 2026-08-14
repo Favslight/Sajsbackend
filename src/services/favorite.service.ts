@@ -1,4 +1,5 @@
 import { pool } from '../config/db';
+import { attachImagesToProducts } from './productImage.service';
 
 export const listFavoritesByUser = async (userId: number) => {
   const result = await pool.query(
@@ -10,7 +11,7 @@ export const listFavoritesByUser = async (userId: number) => {
      ORDER BY f.created_at DESC`,
     [userId]
   );
-  return result.rows;
+  return attachImagesToProducts(result.rows);
 };
 
 export const addFavorite = async (userId: number, productId: number) => {

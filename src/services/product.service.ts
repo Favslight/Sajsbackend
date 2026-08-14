@@ -1,5 +1,6 @@
 import { pool } from '../config/db';
 import { categoryNeedsSizeColor } from '../utils/helpers';
+import { attachImagesToProducts } from './productImage.service';
 
 const enrichProduct = (row: any) => {
   if (!row) return row;
@@ -51,8 +52,10 @@ export const listProducts = async (opts?: {
     countParams
   );
 
+  const items = await attachImagesToProducts(result.rows.map(enrichProduct));
+
   return {
-    items: result.rows.map(enrichProduct),
+    items,
     total: countResult.rows[0].total,
     limit,
     offset
@@ -67,7 +70,7 @@ export const getFeaturedProducts = async () => {
      WHERE p.is_featured = TRUE
      ORDER BY p.created_at DESC`
   );
-  return result.rows.map(enrichProduct);
+  return attachImagesToProducts(result.rows.map(enrichProduct));
 };
 
 export const getProductById = async (id: number) => {
@@ -78,7 +81,10 @@ export const getProductById = async (id: number) => {
      WHERE p.id = $1`,
     [id]
   );
-  return enrichProduct(result.rows[0]);
+  const product = enrichProduct(result.rows[0]);
+  if (!product) return null;
+  const [withImages] = await attachImagesToProducts([product]);
+  return withImages;
 };
 
 export const getProductsByCategory = async (categoryId: number) => {
@@ -90,7 +96,7 @@ export const getProductsByCategory = async (categoryId: number) => {
      ORDER BY p.created_at DESC`,
     [categoryId]
   );
-  return result.rows.map(enrichProduct);
+  return attachImagesToProducts(result.rows.map(enrichProduct));
 };
 
 export type ProductPayload = {

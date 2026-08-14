@@ -1,21 +1,33 @@
 import { FastifyRequest } from 'fastify';
 
+export type MultipartFile = { buffer: Buffer; mimetype: string; fieldname: string };
+
 export const parseMultipart = async (request: FastifyRequest) => {
+  const { fields, files } = await parseMultipartAll(request);
+  const file = files[0] || null;
+  return { fields, file };
+};
+
+export const parseMultipartAll = async (request: FastifyRequest) => {
   const fields: Record<string, string> = {};
-  let file: { buffer: Buffer; mimetype: string } | null = null;
+  const files: MultipartFile[] = [];
 
   const parts = request.parts();
   for await (const part of parts) {
     if (part.type === 'file') {
       const buffer = await part.toBuffer();
-      file = { buffer, mimetype: part.mimetype };
+      files.push({ buffer, mimetype: part.mimetype, fieldname: part.fieldname });
     } else {
       fields[part.fieldname] = part.value as string;
     }
   }
 
-  return { fields, file };
+  return { fields, files };
 };
+
+/** Collect image files from multipart (field names: image, images) */
+export const collectImageFiles = (files: MultipartFile[]) =>
+  files.filter((f) => f.fieldname === 'image' || f.fieldname === 'images');
 
 export const uploadToCloudinary = async (
   buffer: Buffer,
