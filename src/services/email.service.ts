@@ -40,19 +40,24 @@ export const notifyAdmins = async (subject: string, html: string) => {
 export const emailTemplates = {
   orderCreatedAdmin: (order: any, user: any) => `
     <h2>New order received</h2>
-    <p><strong>Customer:</strong> ${user.name} (${user.email}${user.phone ? `, ${user.phone}` : ''})</p>
+    <p><strong>Customer:</strong> ${user.name}</p>
+    <p><strong>Email:</strong> ${user.email}</p>
+    <p><strong>Phone:</strong> ${user.phone || 'Not provided'}</p>
     <p><strong>Invoice:</strong> ${order.invoice_number}</p>
     <p><strong>Total:</strong> ₦${Number(order.total_amount).toLocaleString()}</p>
-    <p><strong>Delivery:</strong> ${order.delivery_address}, ${order.delivery_state}</p>
+    <p><strong>Pickup state:</strong> ${order.delivery_state}</p>
+    <p><strong>City:</strong> ${order.pickup_city || order.delivery_address}</p>
+    <p><strong>Closest park:</strong> ${order.pickup_park || 'See pickup details'}</p>
     <p>Status: pending payment approval</p>
   `,
   paymentApproved: (order: any) => `
     <h2>Payment approved</h2>
     <p>Hi! Your payment for order <strong>${order.invoice_number}</strong> has been approved.</p>
     <p><strong>Total paid:</strong> ₦${Number(order.total_amount).toLocaleString()}</p>
-    <h3>Delivery information</h3>
-    <p>${order.delivery_address}<br/>${order.delivery_state}</p>
-    <p>We will prepare your order for delivery. Preorder items (if any) take up to <strong>60 days</strong> to arrive.</p>
+    <h3>Pickup information</h3>
+    <p>City: ${order.pickup_city || ''}<br/>Closest park: ${order.pickup_park || order.delivery_address}<br/>${order.delivery_state}</p>
+    <p>Your package will be sent to this pickup point. Bring a valid ID when collecting.</p>
+    <p>Preorder items (if any) take up to <strong>60 days</strong> to arrive.</p>
   `,
   paymentRejected: (order: any) => `
     <h2>Payment not approved</h2>

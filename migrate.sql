@@ -151,3 +151,49 @@ WHERE p.image_url IS NOT NULL AND p.image_url <> ''
 INSERT INTO admin_notification_emails (email, label, is_primary)
 SELECT 'admin@sajscollection.com', 'Primary Admin', TRUE
 WHERE NOT EXISTS (SELECT 1 FROM admin_notification_emails LIMIT 1);
+
+-- Pickup location (city + closest park) instead of house address
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='orders' AND column_name='pickup_city') THEN
+    ALTER TABLE orders ADD COLUMN pickup_city VARCHAR(120);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='orders' AND column_name='pickup_park') THEN
+    ALTER TABLE orders ADD COLUMN pickup_park VARCHAR(200);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='orders' AND column_name='customer_name') THEN
+    ALTER TABLE orders ADD COLUMN customer_name VARCHAR(120);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='orders' AND column_name='customer_email') THEN
+    ALTER TABLE orders ADD COLUMN customer_email VARCHAR(120);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='orders' AND column_name='customer_phone') THEN
+    ALTER TABLE orders ADD COLUMN customer_phone VARCHAR(30);
+  END IF;
+END $$;
+
+UPDATE orders o
+SET
+  customer_name = COALESCE(o.customer_name, u.name),
+  customer_email = COALESCE(o.customer_email, u.email),
+  customer_phone = COALESCE(o.customer_phone, u.phone)
+FROM users u
+WHERE u.id = o.user_id
+  AND (o.customer_name IS NULL OR o.customer_email IS NULL);
+
+-- Allow deleting products that appear on past orders
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='product_name') THEN
+    ALTER TABLE order_items ADD COLUMN product_name VARCHAR(200);
+  END IF;
+END $$;
+
+UPDATE order_items oi
+SET product_name = p.name
+FROM products p
+WHERE p.id = oi.product_id AND (oi.product_name IS NULL OR oi.product_name = '');
+
+ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_product_id_fkey;
+ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL;
+ALTER TABLE order_items
+  ADD CONSTRAINT order_items_product_id_fkey
+  FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL;

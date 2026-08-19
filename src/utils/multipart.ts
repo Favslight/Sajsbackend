@@ -37,6 +37,13 @@ export const uploadToCloudinary = async (
   const { cloudinary } = await import('../config/cloudinary');
   const base64 = buffer.toString('base64');
   const dataUri = `data:${mimetype};base64,${base64}`;
-  const result = await cloudinary.uploader.upload(dataUri, { folder });
-  return result.secure_url;
+  const result = await cloudinary.uploader.upload(dataUri, {
+    folder,
+    resource_type: 'image',
+    eager: [
+      { width: 1600, height: 1600, crop: 'limit', quality: 'auto:good', fetch_format: 'auto' }
+    ],
+    eager_async: false
+  });
+  return result.eager?.[0]?.secure_url || result.secure_url;
 };

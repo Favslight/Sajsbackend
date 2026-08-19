@@ -182,6 +182,29 @@ export const updateProduct = async (
 };
 
 export const deleteProduct = async (id: number) => {
-  const result = await pool.query('DELETE FROM products WHERE id = $1 RETURNING *', [id]);
-  return result.rows[0];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM cart_items WHERE product_id = $1', [id]);
+    await client.query('DELETE FROM favorites WHERE product_id = $1', [id]);
+    await client.query('UPDATE trending_items SET product_id = NULL WHERE product_id = $1', [id]);
+    await client.query('UPDATE product_requests SET product_id = NULL WHERE product_id = $1', [id]);
+    await client.query(
+      `UPDATE order_items oi
+       SET product_name = COALESCE(oi.product_name, p.name)
+       FROM products p
+       WHERE oi.product_id = p.id AND oi.product_id = $1`,
+      [id]
+    );
+    await client.query('UPDATE order_items SET product_id = NULL WHERE product_id = $1', [id]);
+    await client.query('DELETE FROM product_images WHERE product_id = $1', [id]);
+    const result = await client.query('DELETE FROM products WHERE id = $1 RETURNING *', [id]);
+    await client.query('COMMIT');
+    return result.rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 };

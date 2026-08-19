@@ -12,9 +12,10 @@ export const getOrderItems = async (orderId: number) => {
   const result = await pool.query(
     `SELECT oi.id, oi.quantity, oi.price, oi.size, oi.color, oi.is_preorder,
             oi.arrived, oi.arrived_at, oi.expected_arrival,
-            p.name, p.image_url, p.id AS product_id
+            COALESCE(p.name, oi.product_name, 'Deleted product') AS name,
+            p.image_url, oi.product_id
      FROM order_items oi
-     JOIN products p ON p.id = oi.product_id
+     LEFT JOIN products p ON p.id = oi.product_id
      WHERE oi.order_id = $1`,
     [orderId]
   );
@@ -35,7 +36,10 @@ export const getOrdersByStatus = async (
   params.push(limit, offset);
 
   const result = await pool.query(
-    `SELECT o.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone
+    `SELECT o.*,
+            COALESCE(o.customer_name, u.name) AS user_name,
+            COALESCE(o.customer_email, u.email) AS user_email,
+            COALESCE(o.customer_phone, u.phone) AS user_phone
      FROM orders o
      JOIN users u ON u.id = o.user_id
      ${where}
@@ -128,10 +132,13 @@ export const listPreorderItems = async (limit = 50, offset = 0, arrived?: boolea
   params.push(limit, offset);
 
   const result = await pool.query(
-    `SELECT oi.*, p.name, p.image_url, o.invoice_number, o.status AS order_status,
-            u.name AS user_name, u.email AS user_email, u.phone AS user_phone
+    `SELECT oi.*, COALESCE(p.name, oi.product_name, 'Deleted product') AS name, p.image_url,
+            o.invoice_number, o.status AS order_status,
+            COALESCE(o.customer_name, u.name) AS user_name,
+            COALESCE(o.customer_email, u.email) AS user_email,
+            COALESCE(o.customer_phone, u.phone) AS user_phone
      FROM order_items oi
-     JOIN products p ON p.id = oi.product_id
+     LEFT JOIN products p ON p.id = oi.product_id
      JOIN orders o ON o.id = oi.order_id
      JOIN users u ON u.id = o.user_id
      WHERE ${where.join(' AND ')}

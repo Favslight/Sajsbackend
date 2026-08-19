@@ -22,8 +22,13 @@ import { parsePagination } from '../utils/helpers';
 
 const orderSchema = z.object({
   delivery_state: z.string().min(2),
-  delivery_address: z.string().min(5)
-});
+  pickup_city: z.string().min(2).optional(),
+  pickup_park: z.string().min(2).optional(),
+  delivery_address: z.string().min(2).optional()
+}).refine(
+  (data) => Boolean((data.pickup_city && data.pickup_park) || data.delivery_address),
+  { message: 'City and closest park are required for pickup' }
+);
 
 const toNumber = (value: unknown) => {
   if (typeof value === 'number') return value;
@@ -81,6 +86,15 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
     const deliveryPrice = toNumber(delivery.price);
     const totalAmount = cartTotal + deliveryPrice;
 
+    const pickupCity = body.data.pickup_city?.trim() || '';
+    const pickupPark = body.data.pickup_park?.trim() || '';
+    const deliveryAddress =
+      pickupCity && pickupPark
+        ? `${pickupCity} · Closest park: ${pickupPark}`
+        : body.data.delivery_address!.trim();
+
+    const userSnapshot = await getUserById(userId);
+
     let invoiceNumber = generateInvoice();
     let orderRow;
 
@@ -88,16 +102,22 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
       try {
         const orderRes = await client.query(
           `INSERT INTO orders
-           (user_id, invoice_number, delivery_state, delivery_address, delivery_price, total_amount, status)
-           VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+           (user_id, invoice_number, delivery_state, delivery_address, delivery_price, total_amount, status,
+            pickup_city, pickup_park, customer_name, customer_email, customer_phone)
+           VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11)
            RETURNING *`,
           [
             userId,
             invoiceNumber,
             body.data.delivery_state,
-            body.data.delivery_address,
+            deliveryAddress,
             deliveryPrice,
-            totalAmount
+            totalAmount,
+            pickupCity || null,
+            pickupPark || null,
+            userSnapshot?.name || null,
+            userSnapshot?.email || null,
+            userSnapshot?.phone || null
           ]
         );
         orderRow = orderRes.rows[0];
@@ -124,8 +144,8 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
 
       await client.query(
         `INSERT INTO order_items
-         (order_id, product_id, quantity, price, size, color, is_preorder, expected_arrival)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         (order_id, product_id, quantity, price, size, color, is_preorder, expected_arrival, product_name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           orderRow.id,
           item.product_id,
@@ -134,7 +154,8 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
           item.size || null,
           item.color || null,
           isPreorder,
-          expected
+          expected,
+          item.name || null
         ]
       );
     }
@@ -142,11 +163,14 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
     await client.query('DELETE FROM cart_items WHERE cart_id = $1', [cart.id]);
     await client.query('COMMIT');
 
-    const user = await getUserById(userId);
+    const user = userSnapshot || (await getUserById(userId));
     if (user) {
       void notifyAdmins(
         `New order ${orderRow.invoice_number}`,
-        emailTemplates.orderCreatedAdmin(orderRow, user)
+        emailTemplates.orderCreatedAdmin(
+          { ...orderRow, pickup_city: pickupCity, pickup_park: pickupPark },
+          user
+        )
       );
     }
 

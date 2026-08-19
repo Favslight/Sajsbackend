@@ -11,7 +11,6 @@ import {
   updateProduct
 } from '../services/product.service';
 import {
-  deleteImagesByProductId,
   insertProductImages,
   MAX_PRODUCT_IMAGES,
   replaceProductImages
@@ -19,29 +18,40 @@ import {
 import { parsePagination } from '../utils/helpers';
 import { collectImageFiles, parseMultipartAll, uploadToCloudinary } from '../utils/multipart';
 
+const emptyToUndef = (v: unknown) => (v === '' || v === 'none' ? undefined : v);
+const emptyToNull = (v: unknown) => (v === '' || v === 'none' ? null : v);
+const optionalNumber = z.preprocess((v) => {
+  if (v === '' || v === 'none' || v === undefined || v === null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}, z.number().nullable().optional());
+const boolish = z
+  .union([z.boolean(), z.string()])
+  .optional()
+  .transform((v) => {
+    if (v === undefined || v === '') return undefined;
+    if (typeof v === 'boolean') return v;
+    return v === 'true';
+  });
+
 const productSchema = z.object({
   name: z.string().min(2),
   description: z.string().min(5),
   price: z.coerce.number().positive(),
-  category_id: z.coerce.number().optional().nullable(),
-  image_url: z.string().url().optional(),
+  category_id: optionalNumber,
+  image_url: z.preprocess(emptyToUndef, z.string().url().optional()),
   image_urls: z.array(z.string().url()).min(1).max(MAX_PRODUCT_IMAGES).optional(),
-  availability: z.enum(['in_stock', 'preorder']).optional(),
-  is_featured: z
-    .union([z.boolean(), z.string()])
-    .optional()
-    .transform((v) => (typeof v === 'string' ? v === 'true' : v)),
-  requires_size: z
-    .union([z.boolean(), z.string()])
-    .optional()
-    .transform((v) => (typeof v === 'string' ? v === 'true' : v)),
-  requires_color: z
-    .union([z.boolean(), z.string()])
-    .optional()
-    .transform((v) => (typeof v === 'string' ? v === 'true' : v)),
-  available_sizes: z.string().optional().nullable(),
-  available_colors: z.string().optional().nullable(),
-  preorder_days: z.coerce.number().int().positive().optional()
+  availability: z.preprocess(emptyToUndef, z.enum(['in_stock', 'preorder']).optional()),
+  is_featured: boolish,
+  requires_size: boolish,
+  requires_color: boolish,
+  available_sizes: z.preprocess(emptyToNull, z.string().optional().nullable()),
+  available_colors: z.preprocess(emptyToNull, z.string().optional().nullable()),
+  preorder_days: z.preprocess((v) => {
+    if (v === '' || v === undefined || v === null) return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }, z.number().int().positive().optional())
 });
 
 const updateSchema = productSchema.partial();
@@ -244,11 +254,17 @@ export const adminDeleteProduct = async (request: FastifyRequest, reply: Fastify
   const existing = await getProductById(id);
   if (!existing) return reply.status(404).send({ error: 'Product not found' });
 
-  const galleryUrls = await deleteImagesByProductId(id);
-  const deleted = await deleteProduct(id);
+  const galleryUrls = (existing.images as string[]) || [existing.image_url].filter(Boolean);
 
-  const allUrls = [...new Set([...(existing.images as string[] || []), ...galleryUrls, deleted?.image_url].filter(Boolean))];
-  await destroyCloudinaryUrls(allUrls);
-
-  return reply.send({ message: 'Product deleted' });
+  try {
+    const deleted = await deleteProduct(id);
+    if (!deleted) return reply.status(404).send({ error: 'Product not found' });
+    await destroyCloudinaryUrls(galleryUrls);
+    return reply.send({ message: 'Product deleted' });
+  } catch (err: any) {
+    request.log.error(err);
+    return reply.status(500).send({
+      error: err?.message || 'Could not delete product. It may still be referenced.'
+    });
+  }
 };
