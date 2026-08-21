@@ -191,7 +191,8 @@ export const deleteProduct = async (id: number) => {
     await client.query('UPDATE product_requests SET product_id = NULL WHERE product_id = $1', [id]);
     await client.query(
       `UPDATE order_items oi
-       SET product_name = COALESCE(oi.product_name, p.name)
+       SET product_name = COALESCE(oi.product_name, p.name),
+           image_url = COALESCE(oi.image_url, p.image_url)
        FROM products p
        WHERE oi.product_id = p.id AND oi.product_id = $1`,
       [id]

@@ -60,7 +60,7 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
 
     const itemsResult = await client.query(
       `SELECT ci.id, ci.quantity, ci.size, ci.color,
-              p.id AS product_id, p.price, p.availability, p.preorder_days, p.name
+              p.id AS product_id, p.price, p.availability, p.preorder_days, p.name, p.image_url
        FROM cart_items ci
        JOIN products p ON p.id = ci.product_id
        WHERE ci.cart_id = $1`,
@@ -144,8 +144,8 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
 
       await client.query(
         `INSERT INTO order_items
-         (order_id, product_id, quantity, price, size, color, is_preorder, expected_arrival, product_name)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         (order_id, product_id, quantity, price, size, color, is_preorder, expected_arrival, product_name, image_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           orderRow.id,
           item.product_id,
@@ -155,13 +155,16 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
           item.color || null,
           isPreorder,
           expected,
-          item.name || null
+          item.name || null,
+          item.image_url || null
         ]
       );
     }
 
     await client.query('DELETE FROM cart_items WHERE cart_id = $1', [cart.id]);
     await client.query('COMMIT');
+
+    const orderItems = await getOrderItems(orderRow.id);
 
     const user = userSnapshot || (await getUserById(userId));
     if (user) {
@@ -180,7 +183,7 @@ export const createOrder = async (request: FastifyRequest, reply: FastifyReply) 
       message: hasPreorder
         ? 'Order created. Preorder items take up to 60 days to arrive. Please complete bank transfer.'
         : 'Order created. Please complete bank transfer.',
-      order: orderRow,
+      order: { ...orderRow, items: orderItems },
       has_preorder: hasPreorder,
       preorder_note: hasPreorder
         ? 'One or more items are preorder and typically arrive within 60 days.'

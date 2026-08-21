@@ -192,6 +192,19 @@ SET product_name = p.name
 FROM products p
 WHERE p.id = oi.product_id AND (oi.product_name IS NULL OR oi.product_name = '');
 
+-- Snapshot product image on each order line (survives product edits/deletes)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='order_items' AND column_name='image_url') THEN
+    ALTER TABLE order_items ADD COLUMN image_url TEXT;
+  END IF;
+END $$;
+
+UPDATE order_items oi
+SET image_url = p.image_url
+FROM products p
+WHERE p.id = oi.product_id
+  AND (oi.image_url IS NULL OR oi.image_url = '');
+
 ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_product_id_fkey;
 ALTER TABLE order_items ALTER COLUMN product_id DROP NOT NULL;
 ALTER TABLE order_items

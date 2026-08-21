@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE TABLE IF NOT EXISTS order_items (
   id BIGSERIAL PRIMARY KEY,
   order_id BIGINT REFERENCES orders(id) ON DELETE CASCADE,
-  product_id BIGINT REFERENCES products(id) ON DELETE RESTRICT,
+  product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
   price NUMERIC(12,2) NOT NULL,
   size TEXT,
@@ -87,7 +87,9 @@ CREATE TABLE IF NOT EXISTS order_items (
   is_preorder BOOLEAN NOT NULL DEFAULT FALSE,
   arrived BOOLEAN NOT NULL DEFAULT FALSE,
   arrived_at TIMESTAMPTZ,
-  expected_arrival TIMESTAMPTZ
+  expected_arrival TIMESTAMPTZ,
+  product_name VARCHAR(200),
+  image_url TEXT
 );
 
 CREATE TABLE IF NOT EXISTS notifications (

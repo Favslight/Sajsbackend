@@ -13,7 +13,8 @@ export const getOrderItems = async (orderId: number) => {
     `SELECT oi.id, oi.quantity, oi.price, oi.size, oi.color, oi.is_preorder,
             oi.arrived, oi.arrived_at, oi.expected_arrival,
             COALESCE(p.name, oi.product_name, 'Deleted product') AS name,
-            p.image_url, oi.product_id
+            COALESCE(oi.image_url, p.image_url) AS image_url,
+            oi.product_id
      FROM order_items oi
      LEFT JOIN products p ON p.id = oi.product_id
      WHERE oi.order_id = $1`,
@@ -132,7 +133,8 @@ export const listPreorderItems = async (limit = 50, offset = 0, arrived?: boolea
   params.push(limit, offset);
 
   const result = await pool.query(
-    `SELECT oi.*, COALESCE(p.name, oi.product_name, 'Deleted product') AS name, p.image_url,
+    `SELECT oi.*, COALESCE(p.name, oi.product_name, 'Deleted product') AS name,
+            COALESCE(oi.image_url, p.image_url) AS image_url,
             o.invoice_number, o.status AS order_status,
             COALESCE(o.customer_name, u.name) AS user_name,
             COALESCE(o.customer_email, u.email) AS user_email,
