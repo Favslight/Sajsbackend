@@ -1,7 +1,7 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createCategory, deleteCategory, listCategories, updateCategory } from '../services/category.service';
-import { cloudinary } from '../config/cloudinary';
+import { uploadToCloudinary } from '../utils/multipart';
 
 const categorySchema = z.object({
   name: z.string().min(2),
@@ -13,12 +13,8 @@ const updateSchema = categorySchema.partial().extend({
   name: z.string().min(2).optional()
 });
 
-const uploadFromBuffer = async (buffer: Buffer, mimetype: string) => {
-  const base64 = buffer.toString('base64');
-  const dataUri = `data:${mimetype};base64,${base64}`;
-  const result = await cloudinary.uploader.upload(dataUri, { folder: 'sajs-collection/categories' });
-  return result.secure_url;
-};
+const uploadFromBuffer = (buffer: Buffer, mimetype: string) =>
+  uploadToCloudinary(buffer, mimetype, 'sajs-collection/categories');
 
 const parseMultipart = async (request: FastifyRequest) => {
   const fields: Record<string, string> = {};

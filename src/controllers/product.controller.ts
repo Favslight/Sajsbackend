@@ -57,8 +57,34 @@ const productSchema = z.object({
 const updateSchema = productSchema.partial();
 
 const extractPublicId = (url: string) => {
-  const match = url.match(/upload\/(?:v\d+\/)?(.+)\.[a-zA-Z0-9]+$/);
-  return match ? match[1] : null;
+  const marker = '/upload/';
+  const idx = url.indexOf(marker);
+  if (idx === -1) return null;
+
+  const parts = url
+    .slice(idx + marker.length)
+    .split('/')
+    .filter(Boolean);
+
+  while (parts.length) {
+    const part = parts[0];
+    if (/^v\d+$/i.test(part)) {
+      parts.shift();
+      break;
+    }
+    const looksLikeTransform =
+      part.includes(',') ||
+      /^(a_|b_|c_|dpr_|e_|f_|fl_|g_|h_|l_|o_|q_|r_|t_|u_|w_|x_|y_|z_)/i.test(part);
+    if (looksLikeTransform) {
+      parts.shift();
+      continue;
+    }
+    break;
+  }
+
+  if (!parts.length) return null;
+  const joined = parts.join('/');
+  return joined.replace(/\.[a-zA-Z0-9]+$/, '');
 };
 
 const destroyCloudinaryUrls = async (urls: string[]) => {

@@ -1,6 +1,5 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { cloudinary } from '../config/cloudinary';
 import {
   createProductRequest,
   getProductRequestById,
@@ -15,7 +14,7 @@ import { getUserById } from '../services/user.service';
 import { createNotification } from '../services/notification.service';
 import { emailTemplates, notifyAdmins, sendEmail } from '../services/email.service';
 import { parsePagination } from '../utils/helpers';
-import { parseMultipart } from '../utils/multipart';
+import { parseMultipart, uploadToCloudinary } from '../utils/multipart';
 
 const createSchema = z.object({
   description: z.string().min(5)
@@ -30,12 +29,8 @@ const quoteSchema = z.object({
     .transform((v) => (typeof v === 'string' ? v === 'true' : v ?? true))
 });
 
-const uploadFromBuffer = async (buffer: Buffer, mimetype: string) => {
-  const base64 = buffer.toString('base64');
-  const dataUri = `data:${mimetype};base64,${base64}`;
-  const result = await cloudinary.uploader.upload(dataUri, { folder: 'sajs-collection/requests' });
-  return result.secure_url;
-};
+const uploadFromBuffer = (buffer: Buffer, mimetype: string) =>
+  uploadToCloudinary(buffer, mimetype, 'sajs-collection/requests');
 
 export const submitProductRequest = async (request: FastifyRequest, reply: FastifyReply) => {
   let description: string;

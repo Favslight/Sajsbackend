@@ -29,6 +29,11 @@ export const parseMultipartAll = async (request: FastifyRequest) => {
 export const collectImageFiles = (files: MultipartFile[]) =>
   files.filter((f) => f.fieldname === 'image' || f.fieldname === 'images');
 
+/**
+ * Upload to Cloudinary and return the stable original secure_url.
+ * Delivery-time transforms (f_auto,q_auto,w_*) are applied on the frontend CDN URL
+ * so we never store broken eager URLs and images always resolve.
+ */
 export const uploadToCloudinary = async (
   buffer: Buffer,
   mimetype: string,
@@ -37,13 +42,20 @@ export const uploadToCloudinary = async (
   const { cloudinary } = await import('../config/cloudinary');
   const base64 = buffer.toString('base64');
   const dataUri = `data:${mimetype};base64,${base64}`;
+
   const result = await cloudinary.uploader.upload(dataUri, {
     folder,
     resource_type: 'image',
+    // Cap huge phone photos at upload so originals aren't multi‑MB forever
+    transformation: [{ width: 1600, height: 1600, crop: 'limit', quality: 'auto:good' }],
+    // Warm common card sizes on Cloudinary's CDN (async — doesn't block response URL)
     eager: [
-      { width: 1600, height: 1600, crop: 'limit', quality: 'auto:good', fetch_format: 'auto' }
+      { width: 720, crop: 'limit', fetch_format: 'auto', quality: 'auto' },
+      { width: 400, crop: 'limit', fetch_format: 'auto', quality: 'auto' }
     ],
-    eager_async: false
+    eager_async: true
   });
-  return result.eager?.[0]?.secure_url || result.secure_url;
+
+  // Always persist the canonical URL (no transform path) for reliable loading
+  return result.secure_url as string;
 };
